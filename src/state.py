@@ -108,3 +108,46 @@ class StateStore:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2, sort_keys=True))
         os.replace(tmp, path)
+
+
+class SourceState:
+    """Per-source health: last attempt, last success, last error and consecutive failures.
+    Written atomically next to state.json so a later run can replay only what failed or went stale."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.data = json.loads(path.read_text()) if path.exists() else {"sources": {}}
+        self.data.setdefault("sources", {})
+
+    def record(self, outcomes: dict, now: str | None = None) -> None:
+        now = now or utc_now()
+        for key, outcome in outcomes.items():
+            entry = self.data["sources"].setdefault(key, {"consecutive_failures": 0})
+            entry["last_attempt"] = now
+            if outcome["ok"]:
+                entry.update(
+                    last_success=now, last_error=None, consecutive_failures=0, last_jobs=outcome["jobs"]
+                )
+            else:
+                entry.update(
+                    last_error=outcome["error"], consecutive_failures=entry.get("consecutive_failures", 0) + 1
+                )
+
+    def failing(self) -> list[str]:
+        return sorted(k for k, v in self.data["sources"].items() if v.get("consecutive_failures", 0) > 0)
+
+    def stale(self, configured: list[str], max_age_hours: float, now: datetime | None = None) -> list[str]:
+        """Configured sources with no success within `max_age_hours` (never-succeeded counts as stale)."""
+        now = now or datetime.now(timezone.utc)
+        out = []
+        for key in configured:
+            last = self.data["sources"].get(key, {}).get("last_success")
+            if not last or now - datetime.fromisoformat(last) > timedelta(hours=max_age_hours):
+                out.append(key)
+        return sorted(out)
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=2, sort_keys=True))
+        os.replace(tmp, self.path)

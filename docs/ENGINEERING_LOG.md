@@ -44,6 +44,8 @@ An independent fault-injection suite (13 cases) found four failures; all are fix
 - Write-ahead notification ledger with atomic (temp file + fsync + rename) writes and a two-attempt cap.
 - Atomic write for manual statuses — a torn write there would have read back as "empty" and wiped every manual status.
 
+Source-level recovery: every run records per-source outcomes in `data/source_state.json` (last attempt, last success, last error, consecutive failures). `python src/recover.py status` shows freshness and failures. `python src/recover.py replay --failed` (or `--stale-hours N`, or `--source KEY`) re-polls only those sources through the normal pipeline and records the run as `kind: replay`. `tests/test_recovery.py` packages an interrupted two-source run as a one-command fixture: the failed source is replayed and the healthy one is not polled again.
+
 Not covered: power-loss durability, consistency between the separately-replaced state and queue files, load, multi-user use.
 
 ## Known limitations

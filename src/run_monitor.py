@@ -14,7 +14,7 @@ from paths import CONFIG_DIR, DATA_DIR
 from priority import classify_priority
 from scoring import assess, hits
 from sources import ashby, custom_jsonld, enrich_descriptions, greenhouse, lever, simplify
-from state import StateStore
+from state import SourceState, StateStore
 
 
 def load_yaml(name, default=None):
@@ -54,32 +54,60 @@ def prepare_jobs(jobs, programs=None):
     return deduplicate(prepared)
 
 
-def collect(cfg):
+def source_key(provider: str, company: str | None = None) -> str:
+    return f"{provider}:{company}" if company else provider
+
+
+def collect(cfg, only=None, outcomes=None):
+    """Poll every configured source (or only the keys in `only`). Per-source outcomes, when a dict
+    is passed, record {"ok", "jobs", "error"} so a later run can replay just the failed sources."""
     jobs, errors = [], []
     providers = {"greenhouse": greenhouse, "lever": lever, "ashby": ashby, "custom_pages": custom_jsonld}
+
+    def attempt(key, fn, *args):
+        if only is not None and key not in only:
+            return
+        try:
+            got = fn(*args)
+            jobs.extend(got)
+            if outcomes is not None:
+                outcomes[key] = {"ok": True, "jobs": len(got), "error": None}
+        except Exception as exc:
+            errors.append(f"{key}: {exc}")
+            if outcomes is not None:
+                outcomes[key] = {"ok": False, "jobs": 0, "error": str(exc)[:300]}
+
     for provider, fn in providers.items():
         for company, identifier in cfg.get("boards", {}).get(provider, {}).items():
-            try:
-                jobs.extend(fn(company, identifier))
-            except Exception as exc:
-                errors.append(f"{provider}:{company}: {exc}")
+            attempt(source_key(provider, company), fn, company, identifier)
     scfg = cfg.get("sources", {}).get("simplify", {})
     if scfg.get("enabled"):
-        try:
-            jobs.extend(simplify(scfg))
-        except Exception as exc:
-            errors.append(f"simplify: {exc}")
+        attempt(source_key("simplify"), simplify, scfg)
     return jobs, errors
 
 
-def main():
-    profile, cfg = load_yaml("resume_profile.yaml"), load_yaml("sources.yaml")
+def configured_sources(cfg) -> list[str]:
+    keys = [
+        source_key(p, c)
+        for p in ("greenhouse", "lever", "ashby", "custom_pages")
+        for c in cfg.get("boards", {}).get(p, {})
+    ]
+    if cfg.get("sources", {}).get("simplify", {}).get("enabled"):
+        keys.append(source_key("simplify"))
+    return keys
+
+
+def run(only=None, cfg=None, label="scheduled"):
+    """One pipeline pass. `only` limits polling to those source keys (selective replay)."""
+    profile, cfg = load_yaml("resume_profile.yaml"), cfg if cfg is not None else load_yaml("sources.yaml")
     if cfg.get("freshness_days"):
         profile.setdefault("scoring", {})["max_age_days"] = cfg["freshness_days"]
     companies = load_yaml("companies.yaml").get("companies", {})
     programs = load_yaml("priority_programs.yaml", {}).get("programs", {})
     store = StateStore(DATA_DIR / "state.json")
-    jobs, errors = collect(cfg)
+    sources_state = SourceState(DATA_DIR / "source_state.json")
+    outcomes = {}
+    jobs, errors = collect(cfg, only=only, outcomes=outcomes)
 
     # Aggregator listings carry no JD text. Pull it for the ones that look
     # relevant enough to score properly (skills / sponsorship / grad-year).
@@ -108,14 +136,35 @@ def main():
             ready.append(record)
     delivered = send_digest(ready, errors)
     store.record_delivery(ready, delivered)
-    store.add_run({"fetched": fetched, "checked": len(jobs), "new_ready": len(ready), "errors": errors})
+    store.add_run(
+        {
+            "fetched": fetched,
+            "checked": len(jobs),
+            "new_ready": len(ready),
+            "errors": errors,
+            "kind": label,
+            **({"sources": sorted(only)} if only is not None else {}),
+        }
+    )
     store.save()
     store.save_queue(DATA_DIR / "review_queue.json")
+    sources_state.record(outcomes)
+    sources_state.save()
     print(f"Fetched {fetched} listings; {fetched - len(jobs)} removed as duplicates")
     print(f"Checked {len(jobs)} jobs; {len(ready)} new review items; notification_delivered={delivered}")
     for error in errors:
         print("WARNING", error)
-    return 0 if jobs or not cfg.get("sources", {}).get("simplify", {}).get("enabled") else 2
+    return {
+        "jobs": len(jobs),
+        "ready": len(ready),
+        "errors": errors,
+        "outcomes": outcomes,
+        "exit": 0 if jobs or not cfg.get("sources", {}).get("simplify", {}).get("enabled") else 2,
+    }
+
+
+def main():
+    return run()["exit"]
 
 
 if __name__ == "__main__":
