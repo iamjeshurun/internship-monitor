@@ -125,9 +125,13 @@ class SourceState:
             entry = self.data["sources"].setdefault(key, {"consecutive_failures": 0})
             entry["last_attempt"] = now
             if outcome["ok"]:
-                entry.update(last_success=now, last_error=None, consecutive_failures=0, last_jobs=outcome["jobs"])
+                entry.update(
+                    last_success=now, last_error=None, consecutive_failures=0, last_jobs=outcome["jobs"]
+                )
             else:
-                entry.update(last_error=outcome["error"], consecutive_failures=entry.get("consecutive_failures", 0) + 1)
+                entry.update(
+                    last_error=outcome["error"], consecutive_failures=entry.get("consecutive_failures", 0) + 1
+                )
 
     def failing(self) -> list[str]:
         return sorted(k for k, v in self.data["sources"].items() if v.get("consecutive_failures", 0) > 0)

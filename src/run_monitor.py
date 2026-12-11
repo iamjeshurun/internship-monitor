@@ -87,8 +87,11 @@ def collect(cfg, only=None, outcomes=None):
 
 
 def configured_sources(cfg) -> list[str]:
-    keys = [source_key(p, c) for p in ("greenhouse", "lever", "ashby", "custom_pages")
-            for c in cfg.get("boards", {}).get(p, {})]
+    keys = [
+        source_key(p, c)
+        for p in ("greenhouse", "lever", "ashby", "custom_pages")
+        for c in cfg.get("boards", {}).get(p, {})
+    ]
     if cfg.get("sources", {}).get("simplify", {}).get("enabled"):
         keys.append(source_key("simplify"))
     return keys
@@ -133,8 +136,16 @@ def run(only=None, cfg=None, label="scheduled"):
             ready.append(record)
     delivered = send_digest(ready, errors)
     store.record_delivery(ready, delivered)
-    store.add_run({"fetched": fetched, "checked": len(jobs), "new_ready": len(ready), "errors": errors, "kind": label,
-                   **({"sources": sorted(only)} if only is not None else {})})
+    store.add_run(
+        {
+            "fetched": fetched,
+            "checked": len(jobs),
+            "new_ready": len(ready),
+            "errors": errors,
+            "kind": label,
+            **({"sources": sorted(only)} if only is not None else {}),
+        }
+    )
     store.save()
     store.save_queue(DATA_DIR / "review_queue.json")
     sources_state.record(outcomes)
@@ -143,8 +154,13 @@ def run(only=None, cfg=None, label="scheduled"):
     print(f"Checked {len(jobs)} jobs; {len(ready)} new review items; notification_delivered={delivered}")
     for error in errors:
         print("WARNING", error)
-    return {"jobs": len(jobs), "ready": len(ready), "errors": errors, "outcomes": outcomes,
-            "exit": 0 if jobs or not cfg.get("sources", {}).get("simplify", {}).get("enabled") else 2}
+    return {
+        "jobs": len(jobs),
+        "ready": len(ready),
+        "errors": errors,
+        "outcomes": outcomes,
+        "exit": 0 if jobs or not cfg.get("sources", {}).get("simplify", {}).get("enabled") else 2,
+    }
 
 
 def main():

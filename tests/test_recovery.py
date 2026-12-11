@@ -4,6 +4,7 @@ Run 1: greenhouse:Broken times out while greenhouse:Healthy succeeds, so the run
 one source. `recover.py replay --failed` then polls only the failed source, and its job lands in
 state without re-polling the healthy one.
 """
+
 import json
 import socket
 
@@ -17,11 +18,15 @@ from models import Job
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
-    monkeypatch.setattr(socket.socket, "connect", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network")))
+    monkeypatch.setattr(
+        socket.socket, "connect", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network"))
+    )
     monkeypatch.setattr(runner, "DATA_DIR", tmp_path)
     real = runner.load_yaml
     cfg = {"boards": {"greenhouse": {"Broken": "broken", "Healthy": "healthy"}}}
-    monkeypatch.setattr(runner, "load_yaml", lambda name, default=None: cfg if name == "sources.yaml" else real(name, default))
+    monkeypatch.setattr(
+        runner, "load_yaml", lambda name, default=None: cfg if name == "sources.yaml" else real(name, default)
+    )
     monkeypatch.setattr(runner, "send_digest", lambda ready, errors: False)
     monkeypatch.setattr(runner, "enrich_descriptions", lambda jobs, pred, limit=40: None)
     calls = {"broken": 0, "healthy": 0}
@@ -31,8 +36,16 @@ def env(monkeypatch, tmp_path):
         calls[token] += 1
         if token == "broken" and behaviour["broken"] == "fail":
             raise requests.Timeout("read timed out")
-        return [Job("greenhouse", f"{token}-1", company, "Software Engineer Intern", "New York, NY",
-                    f"https://boards.example.test/{token}/1")]
+        return [
+            Job(
+                "greenhouse",
+                f"{token}-1",
+                company,
+                "Software Engineer Intern",
+                "New York, NY",
+                f"https://boards.example.test/{token}/1",
+            )
+        ]
 
     monkeypatch.setattr(runner, "greenhouse", greenhouse)
     return tmp_path, calls, behaviour
@@ -76,5 +89,6 @@ def test_stale_sources_include_never_succeeded(env):
     data, calls, behaviour = env
     runner.run()
     from state import SourceState
+
     st = SourceState(data / "source_state.json")
     assert st.stale(["greenhouse:Broken", "greenhouse:Healthy"], 6) == ["greenhouse:Broken"]

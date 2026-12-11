@@ -10,6 +10,7 @@ A replay runs the normal pipeline (enrich, dedupe, score, upsert, queue, notify)
 sources only; healthy sources are not re-polled. Each run is recorded in state.json with its kind
 and source list, and per-source health is kept in data/source_state.json.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -32,10 +33,20 @@ def status(stale_hours: float) -> int:
     rows = []
     for key in configured:
         e = st.data["sources"].get(key, {})
-        age = (now - datetime.fromisoformat(e["last_success"])).total_seconds() / 3600 if e.get("last_success") else None
-        rows.append({"source": key, "hours_since_success": None if age is None else round(age, 1),
-                     "consecutive_failures": e.get("consecutive_failures", 0), "stale": key in stale,
-                     "last_error": e.get("last_error")})
+        age = (
+            (now - datetime.fromisoformat(e["last_success"])).total_seconds() / 3600
+            if e.get("last_success")
+            else None
+        )
+        rows.append(
+            {
+                "source": key,
+                "hours_since_success": None if age is None else round(age, 1),
+                "consecutive_failures": e.get("consecutive_failures", 0),
+                "stale": key in stale,
+                "last_error": e.get("last_error"),
+            }
+        )
     print(json.dumps(rows, indent=2))
     return 1 if any(r["stale"] or r["consecutive_failures"] for r in rows) else 0
 
