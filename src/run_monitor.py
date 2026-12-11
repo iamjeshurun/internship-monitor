@@ -120,6 +120,7 @@ def run(only=None, cfg=None, label="scheduled"):
     except Exception as exc:
         errors.append(f"enrich: {exc}")
 
+    fetched = len(jobs)
     jobs = prepare_jobs(jobs, programs)
     ready = []
     for job in jobs:
@@ -128,15 +129,17 @@ def run(only=None, cfg=None, label="scheduled"):
         # Notify whenever a job *enters* the ready queue this run — including a
         # previously screened-out job that now qualifies (description arrived,
         # scoring changed), not only brand-new discoveries.
-        if record.get("became_ready"):
+        if store.alert_due(record):
             ready.append(record)
-    store.add_run({"checked": len(jobs), "new_ready": len(ready), "errors": errors, "kind": label,
+    delivered = send_digest(ready, errors)
+    store.record_delivery(ready, delivered)
+    store.add_run({"fetched": fetched, "checked": len(jobs), "new_ready": len(ready), "errors": errors, "kind": label,
                    **({"sources": sorted(only)} if only is not None else {})})
     store.save()
     store.save_queue(DATA_DIR / "review_queue.json")
     sources_state.record(outcomes)
     sources_state.save()
-    delivered = send_digest(ready, errors)
+    print(f"Fetched {fetched} listings; {fetched - len(jobs)} removed as duplicates")
     print(f"Checked {len(jobs)} jobs; {len(ready)} new review items; notification_delivered={delivered}")
     for error in errors:
         print("WARNING", error)
